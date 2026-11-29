@@ -14,9 +14,6 @@ An open-source Windows tool that reads a selected screen region, converts visibl
 
 Please **DO NOT** use this Agent Skill for any purposes other than making your devices dance. The author takes no responsibility for any unintended scenarios, creative misuses, or physical/digital consequences resulting from how you choose to deploy this local skill. Use at your own risk!
 
-
-
-
 ### Download and source versions
 
 **Latest release: [2.1.1](https://github.com/LexZeon/osr-screen-tcode/releases/tag/v2.1.1).**
