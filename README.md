@@ -85,6 +85,12 @@ Contact for suggestions, collaboration or corrections: **[lexzeonstudio@gmail.co
 
 > **成年人使用提示：本项目面向成年人使用，未成年禁止入内。**
 
+## ⚠️ 免责声明与预期用途
+
+**本项目严格仅用于教育、实验及娱乐性质的“硬件跳舞”用途（例如让触觉执行器跟随音乐节拍或代码逻辑同步律动）。**
+
+请**切勿**将此 Agent 技能用于“让设备跳舞”以外的任何用途。对于因您部署或使用此本地技能而引发的任何非预期场景、创意“滥用”或任何物理及数字层面的后果，作者概不负责。使用风险自负！
+
 ### 下载与源码版本
 
 **最新发布版：[2.1.1](https://github.com/LexZeon/osr-screen-tcode/releases/tag/v2.1.1)。**
