@@ -476,6 +476,11 @@ class DeviceUiTests(unittest.TestCase):
         self.app._finish_gpu_event({"gpu_event": "failed", "error": "download_verification_failed"})
         self.assertIn("verification failed", status.get())
         self.assertEqual(self.app._gpu_views[0][5].winfo_manager(), "")
+        self.app._finish_gpu_event({"gpu_event": "failed", "error": "verification_failed", "candidate": {
+            "reason": "load_failed", "ort_version": "1.26.0", "cuda_version": "12.8", "detail": "DLL load failed"}})
+        self.assertIn("Candidate runtime: ORT 1.26.0 / load_failed / CUDA 12.8", status.get())
+        self.assertIn("DLL load failed", status.get())
+        self.assertIn("Existing runtime: ONNX Runtime 1.29.0", status.get())
 
     def test_gpu_recheck_invalidates_cache_and_runs_in_background(self):
         self.app._gpu_result = {"nvidia": True, "cuda": False, "reason": "cpu_ort"}

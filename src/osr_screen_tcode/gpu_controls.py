@@ -6,7 +6,7 @@ import time
 from tkinter import messagebox, ttk
 import tkinter as tk
 
-from .gpu_runtime import install_runtime, probe_gpu, runtime_needs_restart
+from .gpu_runtime import GpuVerificationError, install_runtime, probe_gpu, runtime_needs_restart
 from .ui_widgets import WideCombobox
 
 
@@ -27,6 +27,7 @@ class GpuControls:
         self._gpu_stage = ""
         self._gpu_progress = {}
         self._gpu_error = ""
+        self._gpu_failed_result = None
         self._gpu_cancel = threading.Event()
         self._gpu_threads = []
         self._gpu_backend_views = []
@@ -140,15 +141,22 @@ class GpuControls:
                     errors = {
                         "insufficient_disk_space": ("磁盘空间不足，请至少预留 5 GB。", "Not enough disk space; allow at least 5 GB."),
                         "download_verification_failed": ("下载文件校验失败，请重新下载。", "Downloaded file verification failed. Please retry."),
-                        "verification_failed": (f"安装后 {engine} 验证未通过，请检查显卡驱动。", f"{engine} verification failed after installation. Check the GPU driver."),
+                        "verification_failed": (f"安装后 {engine} 验证未通过。", f"{engine} verification failed after installation."),
                         "timeout": ("操作超时，请检查网络后重试。", "Operation timed out. Check the network and retry."),
                     }
                     if self._gpu_error in errors:
                         text = self._dt(*errors[self._gpu_error]) + self._dt(" 原环境未覆盖。", " Existing runtime was not replaced.")
+                    if self._gpu_failed_result:
+                        result = self._gpu_failed_result
+                        text += "\n" + self._dt("候选运行库：", "Candidate runtime: ") + f"ORT {result.get('ort_version', '?')} / {result.get('reason', 'unknown')}"
+                        if result.get("cuda_version"):
+                            text += f" / CUDA {result['cuda_version']}"
+                        if result.get("detail"):
+                            text += "\n" + result["detail"]
                 elif self._gpu_result and self._gpu_result.get("reason") == "check_failed":
                     text = self._dt("GPU 检测未完成，请点重新检测。", "GPU check incomplete. Select Check GPU Again.")
                 if self._gpu_result and self._gpu_result.get("ort_version") and not self._gpu_check_running:
-                    text += "\nONNX Runtime " + self._gpu_result["ort_version"]
+                    text += "\n" + (self._dt("原运行库：", "Existing runtime: ") if self._gpu_stage == "failed" and self._gpu_failed_result else "") + "ONNX Runtime " + self._gpu_result["ort_version"]
                     if self._gpu_result.get("cuda_version"):
                         text += self._dt(" / 所需 CUDA ", " / requires CUDA ") + self._gpu_result["cuda_version"]
             status.set(text)
@@ -181,11 +189,13 @@ class GpuControls:
         self._gpu_result = None
         self._gpu_stage = ""
         self._gpu_error = ""
+        self._gpu_failed_result = None
         self._schedule_rtm_pose_gpu_status_refresh()
 
     def _on_gpu_backend_changed(self) -> None:
         self._gpu_result = None
         self._gpu_stage = ""
+        self._gpu_failed_result = None
         self._gpu_restart_required = self._gpu_installed_restart or runtime_needs_restart(self.rtm_pose_gpu_backend.get())
         self._schedule_rtm_pose_gpu_status_refresh()
 
@@ -231,11 +241,14 @@ class GpuControls:
         self._gpu_stage = "resolving"
         self._gpu_progress = {}
         self._gpu_error = ""
+        self._gpu_failed_result = None
         self._refresh_gpu_views()
         def work():
             try:
                 install_runtime(self._gpu_cancel, lambda data: self._queue_latest({"gpu_event": "stage", "stage": data["stage"], "progress": data}), backend=backend)
                 self._queue_latest({"gpu_event": "installed"})
+            except GpuVerificationError as exc:
+                self._queue_latest({"gpu_event": "failed", "error": str(exc), "candidate": exc.result})
             except Exception as exc:
                 self._queue_latest({"gpu_event": "failed", "error": str(exc)})
         self._start_gpu_task(work, "gpu-installer")
@@ -257,4 +270,5 @@ class GpuControls:
             self._gpu_restart_required = event == "installed"
             self._gpu_installed_restart = event == "installed"
             self._gpu_error = item.get("error", "")
+            self._gpu_failed_result = item.get("candidate")
         self._refresh_gpu_views()

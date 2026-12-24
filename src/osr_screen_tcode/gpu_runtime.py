@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
 import ctypes
 import base64
 import os
@@ -218,6 +220,7 @@ def probe_in_process(backend: str = "cuda") -> dict:
     nvidia = detect_nvidia() if backend == "cuda" else False
     result = {"nvidia": nvidia, "cuda": False, "reason": "no_nvidia" if not nvidia else "runtime"}
     result.update(backend=backend, ready=False)
+    diagnostics = StringIO()
     try:
         import onnxruntime as ort
         result.update(ort_version=ort.__version__, providers=ort.get_available_providers(),
@@ -231,13 +234,18 @@ def probe_in_process(backend: str = "cuda") -> dict:
             _verify_directml(ort)
             result.update(ready=True, reason="ready")
         else:
-            _verify_cuda(ort)
+            # ORT prints missing DLL and EP failures instead of always raising them.
+            with redirect_stdout(diagnostics), redirect_stderr(diagnostics):
+                _verify_cuda(ort)
             result.update(nvidia=True, cuda=True, ready=True, reason="ready")
-    except ImportError:
-        result["reason"] = "ort_missing"
+    except ImportError as exc:
+        result.update(reason="ort_missing", detail=f"{type(exc).__name__}: {exc}"[:400])
     except Exception as exc:
         # Driver, DLL and provider failures stay in the subprocess; keep the desktop app alive.
         result["reason"] = "cudnn_missing" if str(exc) == "cudnn_missing" else "load_failed"
+        detail = exc.__cause__ or exc
+        output = diagnostics.getvalue().strip()
+        result["detail"] = (f"{type(detail).__name__}: {detail}" + ("\n" + output if output else ""))[:800]
     return result
 
 
@@ -284,6 +292,12 @@ def probe_gpu(cancel: threading.Event | None = None, runtime: Path | None = None
     raise RuntimeError("invalid_probe_result")
 
 
+class GpuVerificationError(RuntimeError):
+    def __init__(self, result: dict):
+        super().__init__("verification_failed")
+        self.result = result
+
+
 def install_runtime(cancel: threading.Event, progress, backend: str = "cuda") -> dict:
     GPU_ROOT.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(GPU_ROOT).free < 5 * 1024 ** 3:
@@ -310,8 +324,10 @@ def install_runtime(cancel: threading.Event, progress, backend: str = "cuda") ->
                 source.rename(overlay / source.name)
         progress({"stage": "verifying"})
         result = probe_gpu(cancel, overlay, backend=backend)
-        if not result.get("ready", result.get("cuda")) or cancel.is_set():
-            raise RuntimeError("verification_failed")
+        if cancel.is_set():
+            raise RuntimeError("cancelled")
+        if not result.get("ready", result.get("cuda")):
+            raise GpuVerificationError(result)
         destination = GPU_ROOT / ("runtime-" + uuid.uuid4().hex)
         overlay.rename(destination)
         record = {"directory": destination.name, "python": list(sys.version_info[:2])}

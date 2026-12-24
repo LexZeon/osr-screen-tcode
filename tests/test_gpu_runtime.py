@@ -52,9 +52,12 @@ class GpuRuntimeTests(unittest.TestCase):
     def test_failed_verification_preserves_existing_runtime(self):
         old = '{"directory": "previous", "python": [3, 12]}'
         gpu.ACTIVE_FILE.write_text(old, encoding="utf-8")
-        with patch("osr_screen_tcode.gpu_downloads.download_runtime_wheels", return_value=self.root / "wheels"), patch.object(gpu, "_run_bounded", side_effect=self.fake_pip), patch.object(gpu, "probe_gpu", return_value={"nvidia": True, "cuda": False}), patch.object(gpu.shutil, "disk_usage", return_value=type("Disk", (), {"free": 10 * 1024 ** 3})()):
-            with self.assertRaisesRegex(RuntimeError, "verification_failed"):
+        with patch("osr_screen_tcode.gpu_downloads.download_runtime_wheels", return_value=self.root / "wheels"), patch.object(gpu, "_run_bounded", side_effect=self.fake_pip), patch.object(gpu, "probe_gpu", return_value={"nvidia": True, "cuda": False, "reason": "load_failed", "ort_version": "1.26.0", "detail": "DLL load failed"}), patch.object(gpu.shutil, "disk_usage", return_value=type("Disk", (), {"free": 10 * 1024 ** 3})()):
+            with self.assertRaisesRegex(gpu.GpuVerificationError, "verification_failed") as error:
                 gpu.install_runtime(threading.Event(), lambda _: None)
+            self.assertEqual(error.exception.result["ort_version"], "1.26.0")
+            self.assertEqual(error.exception.result["reason"], "load_failed")
+            self.assertEqual(error.exception.result["detail"], "DLL load failed")
         self.assertEqual(gpu.ACTIVE_FILE.read_text(encoding="utf-8"), old)
         self.assertFalse(list(self.root.glob("install-*")))
 
@@ -107,6 +110,17 @@ class GpuRuntimeTests(unittest.TestCase):
                 result = gpu.probe_in_process()
                 self.assertFalse(result["cuda"])
                 self.assertEqual(result["reason"], reason)
+                self.assertIn(error, result["detail"])
+
+    def test_cuda_failure_preserves_ort_preload_message(self):
+        ort = SimpleNamespace(__version__="1.26.0", get_available_providers=lambda: ["CUDAExecutionProvider"])
+        def fail(_ort):
+            print("Failed to load cublas64_12.dll")
+            raise RuntimeError("provider_fallback")
+        with patch.dict(sys.modules, {"onnxruntime": ort}), patch.object(gpu, "detect_nvidia", return_value=True), patch.object(gpu, "_verify_cuda", side_effect=fail):
+            result = gpu.probe_in_process()
+        self.assertFalse(result["ready"])
+        self.assertIn("cublas64_12.dll", result["detail"])
 
     def test_dll_lookup_handles_custom_cuda_and_cudnn_not_on_path(self):
         cuda = self.root / "CUDA" / "bin"
